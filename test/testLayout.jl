@@ -7,6 +7,25 @@ using Test
     @test layoutmap["Vertical Title and Text"] == 11
 end
 
+@testset "PPTX master and layout names listing" begin
+    template_path = joinpath(PPTX.TEMPLATE_DIR, "two-masters.pptx")
+    mastermap = PPTX.list_masternames(template_path)
+
+    @test length(mastermap) == 2
+    @test sort(collect(values(mastermap))) == [1, 2]
+
+    # Each master has its own layout numbering and can be selected by either
+    # its numeric identifier or its name.
+    for (master_name, master_id) in mastermap
+        layouts_by_id = PPTX.list_layoutnames(template_path; master=master_id)
+        layouts_by_name = PPTX.list_layoutnames(template_path; master=master_name)
+
+        @test layouts_by_name == layouts_by_id
+        @test length(layouts_by_id) == 11
+        @test collect(values(layouts_by_id)) == collect(1:11)
+    end
+end
+
 @testset "PPTX Layout names writing" begin
     pres = Presentation()
     s2 = Slide(; layout="Comparison")

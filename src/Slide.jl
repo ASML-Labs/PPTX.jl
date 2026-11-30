@@ -14,13 +14,15 @@ end
 Slide(
     shapes::Vector{AbstractShape}=AbstractShape[];
     title::String="",
-    layout::Int=1,
+    layout::Union{Int,String}=1,
+    master::Union{Int,String}=1,
 )
 ```
 
 * `shapes::Vector{AbstractShape}` shapes to add to the PowerPoint, can also be pushed afterwards
 * `title::String` title text placed inside the title textbox found in the slide layout
-* `layout::Int` which slide layout to use. Typically 1 is the title slide and 2 is the text slide.
+* `layout::Union{Int,String}` which slide layout to use. Numeric layout numbers are local to the selected master; use `list_layoutnames(; master=...)` to inspect them.
+* `master::Union{Int,String}` the slide master to use, selected by its numeric identifier or name. Defaults to `1`.
 
 Make a Slide for a powerpoint Presentation.
 
@@ -32,6 +34,8 @@ julia> using PPTX
 
 julia> slide = Slide(; title="Hello Title", layout=2)
 Slide("Hello Title", PPTX.AbstractShape[], 0, 2)
+
+julia> slide = Slide(; title="Hello Title", master="Corporate", layout="Title and Content")
 
 julia> text = TextBox("Hello world!")
 TextBox
@@ -54,14 +58,16 @@ mutable struct Slide
     rid::Int
     layout::Union{Int,String}
     slide_nr::Int
+    master::Union{Int,String}
     function Slide(
         title::String,
         shapes::Vector{<:AbstractShape},
         rid::Int=0,
         layout::Union{Int,String}=DEFAULT_SLIDE_LAYOUT,
-        slide_nr::Int=0
+        slide_nr::Int=0,
+        master::Union{Int,String}=1
     )
-        slide = new(title, AbstractShape[], rid, layout, slide_nr)
+        slide = new(title, AbstractShape[], rid, layout, slide_nr, master)
         for shape in shapes
             push!(slide, shape)
         end
@@ -78,9 +84,10 @@ function Slide(;
     shapes::Vector{<:AbstractShape}=AbstractShape[],
     rid::Int=0,
     layout::Union{Int,String}=DEFAULT_SLIDE_LAYOUT,
-    slide_nr::Int=0
+    slide_nr::Int=0,
+    master::Union{Int,String}=1
 )
-    return Slide(title, shapes, rid, layout, slide_nr)
+    return Slide(title, shapes, rid, layout, slide_nr, master)
 end
 
 function new_rid(slide::Slide)

@@ -16,47 +16,145 @@ function write_relationships!(w::ZipWriter, p::Presentation, template::ZipBuffer
     zip_commitfile(w)
 end
 
-function get_layoutnamemap(template::ZipBufferReader)
-    layoutnamemap = Dict{String,Int}()
+function master_id(template::ZipBufferReader, master::Union{Int,String})
+    masternamemap = get_masternamemap(template)
+    if master isa Int
+        master_path = "ppt/slideMasters/slideMaster$(master).xml"
+        master_path in zip_names(template) || error("Slide master number $(master) not defined in the template")
+        return master
+    end
+    haskey(masternamemap, master) || error("Slide master name $(master) not defined in the template")
+    return masternamemap[master]
+end
+
+function get_layout_master_id(template::ZipBufferReader, layout_id::Int)
+    rels_path = "ppt/slideLayouts/_rels/slideLayout$(layout_id).xml.rels"
+    rels_path in zip_names(template) || error("Slide layout number $(layout_id) has no relationships in the template")
+    rels_doc = EzXML.parsexml(zip_readentry(template, rels_path))
+    for node in elements(root(rels_doc))
+        if node.name == "Relationship" && occursin("/slideMaster", node["Type"])
+            m = match(r"slideMaster(?<id>\d+)\.xml$", node["Target"])
+            isnothing(m) || return parse(Int, m[:id])
+        end
+    end
+    error("Slide layout number $(layout_id) has no slide master relationship in the template")
+end
+
+function get_layoutnamemap(
+    template::ZipBufferReader; master::Union{Int,String}=1
+)
+    selected_master = master_id(template, master)
+    layouts = Tuple{String,Int}[]
     for name in zip_names(template)
         m = match(r"ppt/slideLayouts/slideLayout(?<id>\d*).xml$", name)
         isnothing(m) && continue
         id = parse(Int, m[:id])
+        get_layout_master_id(template, id) == selected_master || continue
         doc = EzXML.parsexml(zip_readentry(template, name))
         r = root(doc)
         n = findfirst("//p:cSld", r)
-        # Layout names are not required to be unique across masters. Keep the
-        # first name mapping while retaining numeric access to every layout.
-        get!(layoutnamemap, n["name"], id)
+        push!(layouts, (n["name"], id))
+    end
+    sort!(layouts; by=last)
+    layoutnamemap = Dict{String,Int}()
+    for (index, (name, _)) in enumerate(layouts)
+        # Layout names are not required to be unique within a master.
+        get!(layoutnamemap, name, index)
     end
     layoutnamemap
+end
+
+function get_layout_id(template::ZipBufferReader, master::Union{Int,String}, layout_nr::Int)
+    selected_master = master_id(template, master)
+    layout_ids = Int[]
+    for name in zip_names(template)
+        m = match(r"ppt/slideLayouts/slideLayout(?<id>\d*).xml$", name)
+        isnothing(m) && continue
+        id = parse(Int, m[:id])
+        get_layout_master_id(template, id) == selected_master && push!(layout_ids, id)
+    end
+    sort!(layout_ids)
+    1 <= layout_nr <= length(layout_ids) ||
+        error("Slide layout number $(layout_nr) not defined in the template")
+    return layout_ids[layout_nr]
 end
 
 function layoutnametoint!(slide, layoutmap, template::ZipBufferReader)
     if isa(slide.layout, String)
         haskey(layoutmap, slide.layout) || error("Slide layout name $(slide.layout) not defined in the template")
-        slide.layout = layoutmap[slide.layout]
+        slide.layout = get_layout_id(template, slide.master, layoutmap[slide.layout])
     else
-        layout_path = "ppt/slideLayouts/slideLayout$(slide.layout).xml"
-        layout_path in zip_names(template) || error("Slide layout number $(slide.layout) not defined in the template")
+        slide.layout = get_layout_id(template, slide.master, slide.layout)
     end
 end
 
 """
-    list_layoutnames(template_path = DEFAULT_TEMPLATE_DATA)
+    list_layoutnames(template_path = DEFAULT_TEMPLATE_DATA; master::Union{Int,String}=1)
 
-List layout names defined in the template.
+List layout names defined in the selected slide master in the template. The
+returned numbers are local to that master and start at `1`.
 """
-function list_layoutnames(template_path = DEFAULT_TEMPLATE_DATA)
+function list_layoutnames(
+    template_path=DEFAULT_TEMPLATE_DATA; master::Union{Int,String}=1
+)
     template = ZipBufferReader(read_template(template_path))
-    layoutnamemap = get_layoutnamemap(template::ZipBufferReader)
+    layoutnamemap = get_layoutnamemap(template::ZipBufferReader; master)
     sort!(OrderedDict(layoutnamemap), by = x -> layoutnamemap[x])
 end
 
+function get_masternamemap(template::ZipBufferReader)
+    masternamemap = Dict{String,Int}()
+    for name in zip_names(template)
+        m = match(r"ppt/slideMasters/slideMaster(?<id>\d+).xml$", name)
+        isnothing(m) && continue
+        id = parse(Int, m[:id])
+        doc = EzXML.parsexml(zip_readentry(template, name))
+        c_sld = findfirst("//p:cSld", root(doc))
+        master_name = haskey(c_sld, "name") ? c_sld["name"] : nothing
+
+        # PowerPoint often stores the visible master name on its related theme.
+        rels_name = "ppt/slideMasters/_rels/slideMaster$(id).xml.rels"
+        if isnothing(master_name) && rels_name in zip_names(template)
+            rels_doc = EzXML.parsexml(zip_readentry(template, rels_name))
+            theme_rel = nothing
+            for node in elements(root(rels_doc))
+                if node.name == "Relationship" && occursin("/theme", node["Type"])
+                    theme_rel = node
+                    break
+                end
+            end
+            if !isnothing(theme_rel)
+                theme_path = replace(normpath(joinpath(dirname(name), theme_rel["Target"])), '\\' => '/')
+                if theme_path in zip_names(template)
+                    theme_doc = EzXML.parsexml(zip_readentry(template, theme_path))
+                    theme_root = root(theme_doc)
+                    haskey(theme_root, "name") && (master_name = theme_root["name"])
+                end
+            end
+        end
+
+        isnothing(master_name) && (master_name = "Slide Master $id")
+        get!(masternamemap, master_name, id)
+    end
+    masternamemap
+end
+
+"""
+    list_masternames(template_path = DEFAULT_TEMPLATE_DATA)
+
+List slide master names defined in the template, mapped to their numeric identifiers.
+Masters without a name in the template are listed as `Slide Master N`.
+"""
+function list_masternames(template_path = DEFAULT_TEMPLATE_DATA)
+    template = ZipBufferReader(read_template(template_path))
+    masternamemap = get_masternamemap(template::ZipBufferReader)
+    sort!(OrderedDict(masternamemap), by = x -> masternamemap[x])
+end
+
 function write_slides!(w::ZipWriter, p::Presentation, template::ZipBufferReader)
-    layoutmap = get_layoutnamemap(template)
     sz = slide_size(p)
     for slide in slides(p)
+        layoutmap = get_layoutnamemap(template; master=slide.master)
         layoutnametoint!(slide, layoutmap, template)
 
         # write slide
@@ -146,6 +244,7 @@ function add_contenttypes!(w::ZipWriter, template::ZipBufferReader, pres::Presen
         slide_ct = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml"
         addelement!(r, "Override PartName=\"$slide_path\" ContentType=\"$slide_ct\"")
     end
+    # Remove content type entries for template slides that aren't in this presentation
     for node in collect(elements(r))
         if node.name == "Override" && occursin(r"^/ppt/slides/slide\d+\.xml$", node["PartName"])
             keep = any(slide -> node["PartName"] == "/ppt/slides/$(slide_fname(slide))", pres.slides)

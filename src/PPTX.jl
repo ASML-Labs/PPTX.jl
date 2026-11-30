@@ -13,7 +13,7 @@ import Tables: columns, columnnames, rows
 
 import Colors: Colorant, hex, @colorant_str
 
-export Presentation, Slide, TextBox, TextStyle, Picture, Table, TableCell, list_layoutnames, Video, GridLayout
+export Presentation, Slide, TextBox, TextStyle, Picture, Table, TableCell, list_layoutnames, list_masternames, Video, GridLayout
 
 include("AbstractShape.jl")
 include("constants.jl")
